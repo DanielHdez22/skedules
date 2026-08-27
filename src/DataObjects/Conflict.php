@@ -4,10 +4,10 @@ namespace Crimson\Skedules\DataObjects;
 
 use Crimson\Skedules\DataObjects\TimeSlot;
 
-readonly class Conflict
+class Conflict
 {
     public function __construct(
-        public TimeSlot $requested,
-        public array $conflictingBookings,
+        public readonly TimeSlot $requested,
+        public readonly array $conflictingBookings,
     ) {}
 }

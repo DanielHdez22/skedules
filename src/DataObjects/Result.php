@@ -2,12 +2,12 @@
 
 namespace Crimson\Skedules\DataObjects;
 
-readonly class Result
+class Result
 {
     public function __construct(
-        public bool $success,
-        public ?string $bookingId = null,
-        public ?string $message = null,
-        public array $errors = [],
+        public readonly bool $success,
+        public readonly ?string $bookingId = null,
+        public readonly ?string $message = null,
+        public readonly array $errors = [],
     ) {}
 }

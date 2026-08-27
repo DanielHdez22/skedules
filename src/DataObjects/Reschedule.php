@@ -4,11 +4,11 @@ namespace Crimson\Skedules\DataObjects;
 
 use Carbon\Carbon;
 
-readonly class Reschedule
+class Reschedule
 {
     public function __construct(
-        public string $bookingId,
-        public Carbon $newStart,
-        public Carbon $newEnd,
+        public readonly string $bookingId,
+        public readonly Carbon $newStart,
+        public readonly Carbon $newEnd,
     ) {}
 }

@@ -6,14 +6,14 @@ use Carbon\Carbon;
 use Crimson\Skedules\Enums\DurationMode;
 use Crimson\Skedules\Enums\Type;
 
-readonly class SlotFilter
+class SlotFilter
 {
     public function __construct(
-        public ?Carbon $dateFrom = null,
-        public ?Carbon $dateTo = null,
-        public ?Type $type = null,
-        public ?string $resourceId = null,
-        public ?DurationMode $durationMode = null,
-        public ?int $durationInMinutes = null,
+        public readonly ?Carbon $dateFrom = null,
+        public readonly ?Carbon $dateTo = null,
+        public readonly ?Type $type = null,
+        public readonly ?string $resourceId = null,
+        public readonly ?DurationMode $durationMode = null,
+        public readonly ?int $durationInMinutes = null,
     ) {}
 }

@@ -4,13 +4,13 @@ namespace Crimson\Skedules\DataObjects;
 
 use Carbon\Carbon;
 
-readonly class TimeSlot
+class TimeSlot
 {
     public function __construct(
-        public Carbon $start,
-        public Carbon $end,
-        public bool $available = true,
-        public ?string $resourceId = null,
+        public readonly Carbon $start,
+        public readonly Carbon $end,
+        public readonly bool $available = true,
+        public readonly ?string $resourceId = null,
     ) {}
 
     public function overlaps(TimeSlot $other): bool

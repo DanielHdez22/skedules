@@ -7,18 +7,18 @@ use Crimson\Skedules\Enums\DurationMode;
 use Crimson\Skedules\Enums\Recurrence;
 use Crimson\Skedules\Enums\Type;
 
-readonly class Request
+class Request
 {
     public function __construct(
-        public Type $type,
-        public DurationMode $durationMode,
-        public Carbon $start,
-        public Carbon $end,
-        public string $resourceId,
-        public string $customerId,
-        public int $quantity = 1,
-        public Recurrence $recurrence = Recurrence::NONE,
-        public ?int $recurrenceInterval = null,
-        public array $metadata = [],
+        public readonly Type $type,
+        public readonly DurationMode $durationMode,
+        public readonly Carbon $start,
+        public readonly Carbon $end,
+        public readonly string $resourceId,
+        public readonly string $customerId,
+        public readonly int $quantity = 1,
+        public readonly Recurrence $recurrence = Recurrence::NONE,
+        public readonly ?int $recurrenceInterval = null,
+        public readonly array $metadata = [],
     ) {}
 }
