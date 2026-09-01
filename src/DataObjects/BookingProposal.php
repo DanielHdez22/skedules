@@ -5,6 +5,7 @@ namespace Crimson\Skedules\DataObjects;
 use Carbon\Carbon;
 use Crimson\Skedules\Enums\DurationMode;
 use Crimson\Skedules\Enums\Recurrence;
+use Crimson\Skedules\Enums\Status;
 use Crimson\Skedules\Enums\Type;
 
 class BookingProposal
@@ -26,6 +27,8 @@ class BookingProposal
         public array $errors = [],
         public ?array $pricing = null,
         public array $validationRules = [],
+        public Status $status = Status::PENDING,
+        public array $occurrences = [],
     ) {}
 
     public function isValid(): bool
@@ -50,6 +53,8 @@ class BookingProposal
             'quantity' => $this->quantity,
             'recurrence' => $this->recurrence->value,
             'recurrence_interval' => $this->recurrenceInterval,
+            'status' => $this->status->value,
+            'occurrences' => $this->occurrences,
             'metadata' => $this->metadata,
             'preferences' => $this->preferences,
             'pricing' => $this->pricing,

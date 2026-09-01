@@ -11,4 +11,13 @@ class Reschedule
         public readonly Carbon $newStart,
         public readonly Carbon $newEnd,
     ) {}
+
+    public function toArray(): array
+    {
+        return [
+            'booking_id' => $this->bookingId,
+            'new_start' => $this->newStart->toDateTimeString(),
+            'new_end' => $this->newEnd->toDateTimeString(),
+        ];
+    }
 }

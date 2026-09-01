@@ -4,6 +4,7 @@ namespace Crimson\Skedules\DataObjects;
 
 use Carbon\Carbon;
 use Crimson\Skedules\Enums\DurationMode;
+use Crimson\Skedules\Enums\HoldStatus;
 use Crimson\Skedules\Enums\Type;
 
 class HoldProposal
@@ -18,11 +19,17 @@ class HoldProposal
         public ?string $customerId = null,
         public int $quantity = 1,
         public array $errors = [],
+        public HoldStatus $status = HoldStatus::ACTIVE,
     ) {}
 
     public function isValid(): bool
     {
         return empty($this->errors);
+    }
+
+    public function isExpired(): bool
+    {
+        return now()->gt($this->expiresAt);
     }
 
     public function toArray(): array
@@ -36,6 +43,7 @@ class HoldProposal
             'resource_id' => $this->resourceId,
             'customer_id' => $this->customerId,
             'quantity' => $this->quantity,
+            'status' => $this->status->value,
         ];
     }
 }

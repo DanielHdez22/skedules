@@ -67,9 +67,9 @@ if ($proposal->isValid()) {
 }
 ```
 
-`BookingProposal` carries: validated `start`/`end`, `availableSlots`, `conflicts`, `pricing`, and `errors` — everything to persist or to show the user.
+`BookingProposal` carries: validated `start`/`end`, `status`, `availableSlots`, `conflicts`, `pricing`, and `errors` — everything to persist or to show the user.
 
-### 3. Temporary Holds and Cancellations
+### 3. Temporary Holds, Cancellations, and Modifications
 
 ```php
 // Hold a slot 20 minutes while the customer pays
@@ -80,7 +80,7 @@ $hold = Skedules::for($room)
     ->forDate('2025-03-10')
     ->addPeriod('15:00', '11:00')
     ->withAvailabilityRules($room->availabilityRules)
-    ->save();                            // HoldProposal (has expiresAt)
+    ->save();                            // HoldProposal (has expiresAt, status HoldStatus::ACTIVE)
 
 // Validate a cancellation against the policy
 $cancel = Skedules::for($room)
@@ -88,6 +88,19 @@ $cancel = Skedules::for($room)
     ->cancellationPolicy(24)             // 24h notice required
     ->forDate($booking->starts_at)
     ->save();                            // CancellationProposal
+
+// Modify a booking to a new slot. The source booking is excluded from
+// conflict checks, and the proposal carries a Reschedule in its metadata.
+$reschedule = Skedules::for($booking->resource)
+    ->modify($booking->id)
+    ->ofType(Type::STAY)
+    ->withDurationMode(DurationMode::OVERNIGHT)
+    ->forDate('2025-03-11')
+    ->addPeriod('15:00', '11:00')
+    ->withAvailabilityRules($room->availabilityRules)
+    ->withExistingBookings($room->bookingsForDay(...))
+    ->save();                            // BookingProposal
+// $reschedule->metadata['reschedule'] → Reschedule(bookingId, newStart, newEnd)
 ```
 
 ### 4. Booking Rules (as data)
@@ -154,11 +167,15 @@ Supported modifiers: `FLAT`, `PERCENTAGE`, `FIXED_OVERRIDE`
 | `EXPIRED` | Hold expired without payment |
 | `REFUNDED` | Cancelled after payment |
 
+Each proposal ships its state: `BookingProposal->status` defaults to `Status::PENDING`, and `HoldProposal->status` to `HoldStatus::ACTIVE` (check `->isExpired()` to test a hold's lifetime).
+
 ---
 
 ## ⏰ Recurrence Patterns
 
-Skedules expands recurrence into concrete date ranges — you persist the occurrences:
+Skedules expands recurrence into concrete date ranges — you persist the occurrences.
+
+Pull the occurrences directly from the service:
 
 ```php
 use Crimson\Skedules\Enums\Recurrence;
@@ -172,7 +189,8 @@ $occurrences = (new RecurrenceService())->expand(
 );
 ```
 
-Or via the builder (`->to()` sets the expansion window):
+Or let the builder expand for you. `->to()` sets the expansion window, and the
+proposal carries every concrete slot in `occurrences`:
 
 ```php
 $proposal = Skedules::for($gym)
@@ -181,12 +199,52 @@ $proposal = Skedules::for($gym)
     ->ofType(Type::COURSE)
     ->withDurationMode(DurationMode::TIME_SLOT)
     ->forDate('2025-01-06')
-    ->interval(3)                        // every 3 days
+    ->weekly([1])                        // every Monday
     ->addPeriod('18:00', '19:30')
+    ->to('2025-06-30')
+    ->save();                            // BookingProposal
+// $proposal->occurrences → every Monday 18:00–19:30 through 2025-06-30
+
+// An every-N-days series uses interval():
+$series = Skedules::for($gym)
+    ->booking()
+    ->ofType(Type::COURSE)
+    ->withDurationMode(DurationMode::TIME_SLOT)
+    ->forDate('2025-01-06')
+    ->interval(3)
+    ->addPeriod('18:00', '19:30')
+    ->to('2025-02-01')
     ->save();
+// $series->occurrences → every 3 days from 2025-01-06 to 2025-02-01
 ```
 
+Without `->to()`, expansion caps at one year ahead (100 occurrences max).
+
 Recurrence enums: `NONE`, `DAILY`, `BIWEEKLY`, `WEEKLY`, `MONTHLY`, `QUARTERLY`, `YEARLY`, `INTERVAL` (uses `recurrenceInterval`).
+
+---
+
+## ⚙️ Configuration
+
+Publish the config to tune global defaults — it only kicks in when the builder
+doesn't get an explicit value:
+
+```bash
+php artisan vendor:publish --tag=skedules-config
+```
+
+```php
+// config/skedules.php
+'default_duration' => 60,        // availability slot length in minutes
+'buffer' => 0,                   // minutes between bookings
+'timezone' => 'UTC',             // timezone used to build dates
+'allow_overlaps' => false,       // true skips availability/conflict checks
+'advance_booking_days' => 30,    // reject bookings farther than this ahead
+'cancellation_hours' => 24,      // default cancellation notice policy
+```
+
+Everything explicit still wins: `->duration(45)` beats `default_duration`, and
+`->cancellationPolicy(12)` beats `cancellation_hours`.
 
 ---
 

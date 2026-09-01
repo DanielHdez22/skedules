@@ -7,13 +7,16 @@ use Crimson\Skedules\DataObjects\BookingProposal;
 use Crimson\Skedules\DataObjects\CancellationProposal;
 use Crimson\Skedules\DataObjects\HoldProposal;
 use Crimson\Skedules\DataObjects\Request;
+use Crimson\Skedules\DataObjects\Reschedule;
 use Crimson\Skedules\DataObjects\TimeSlot;
 use Crimson\Skedules\Enums\DurationMode;
 use Crimson\Skedules\Enums\ModifierType;
 use Crimson\Skedules\Enums\Recurrence;
+use Crimson\Skedules\Enums\RuleType;
 use Crimson\Skedules\Enums\Type;
 use Crimson\Skedules\Services\AvailabilityService;
 use Crimson\Skedules\Services\PricingService;
+use Crimson\Skedules\Services\RecurrenceService;
 use Crimson\Skedules\Services\ValidationService;
 use Illuminate\Support\Collection;
 
@@ -44,6 +47,7 @@ class Builder
     protected ?int $duration = null;
     protected ?int $buffer = null;
     protected int $pricePerHour = 0;
+    protected ?string $modifiedBookingId = null;
 
     protected array $calculatedArray = [];
 
@@ -55,7 +59,7 @@ class Builder
 
     protected array $services = [];
 
-    public function __construct(mixed $resource = null)
+    public function __construct(mixed $resource = null, protected array $config = [])
     {
         $this->resource = $resource;
         $this->resourceId = is_object($resource) && method_exists($resource, 'getKey')
@@ -66,6 +70,7 @@ class Builder
             'availability' => new AvailabilityService(),
             'validation' => new ValidationService(),
             'pricing' => new PricingService(),
+            'recurrence' => new RecurrenceService(),
         ];
     }
 
@@ -108,6 +113,7 @@ class Builder
     public function modify(string $bookingId): static
     {
         $this->action = 'modify';
+        $this->modifiedBookingId = $bookingId;
         $this->calculatedArray['booking_id'] = $bookingId;
         return $this;
     }
@@ -152,30 +158,30 @@ class Builder
 
     public function forYear(int $year): static
     {
-        $this->dateFrom = Carbon::create($year, 1, 1);
-        $this->dateTo = Carbon::create($year, 12, 31);
+        $this->dateFrom = Carbon::create($year, 1, 1, 0, 0, 0, $this->timezone());
+        $this->dateTo = Carbon::create($year, 12, 31, 0, 0, 0, $this->timezone());
         return $this;
     }
 
     public function forDate(Carbon|string $date): static
     {
-        $this->dateFrom = $date instanceof Carbon ? $date->copy() : Carbon::parse($date);
+        $this->dateFrom = $date instanceof Carbon ? $date->copy() : Carbon::parse($date, $this->timezone());
         return $this;
     }
 
     public function from(string|int $date): static
     {
         $this->dateFrom = is_int($date)
-            ? Carbon::createFromDate($date, 1, 1)
-            : Carbon::parse($date);
+            ? Carbon::createFromDate($date, 1, 1, $this->timezone())
+            : Carbon::parse($date, $this->timezone());
         return $this;
     }
 
     public function to(string|int $date): static
     {
         $this->dateTo = is_int($date)
-            ? Carbon::createFromDate($date, 12, 31)
-            : Carbon::parse($date);
+            ? Carbon::createFromDate($date, 12, 31, $this->timezone())
+            : Carbon::parse($date, $this->timezone());
         return $this;
     }
 
@@ -400,11 +406,11 @@ class Builder
 
     protected function buildAvailability(): Collection
     {
-        $duration = $this->duration ?? 60;
-        $buffer = $this->buffer ?? 0;
+        $duration = $this->duration ?? $this->config['default_duration'] ?? 60;
+        $buffer = $this->buffer ?? $this->config['buffer'] ?? 0;
 
         return $this->services['availability']->getAvailableSlots(
-            $this->dateFrom ?? now(),
+            $this->dateFrom ?? now($this->timezone()),
             $duration,
             $this->availabilityRules,
             $this->existingBookings,
@@ -420,7 +426,7 @@ class Builder
         return array_filter([
             'resource_id' => $this->resourceId,
             'name' => $this->name,
-            'type' => 'blocked_period',
+            'type' => RuleType::BLOCKED_PERIOD->value,
             'starts_at' => $this->dateFrom?->toDateTimeString(),
             'ends_at' => $this->dateTo?->toDateTimeString(),
             'start_time' => $period['start'] ?? null,
@@ -437,7 +443,7 @@ class Builder
         return array_filter([
             'resource_id' => $this->resourceId,
             'name' => $this->name,
-            'type' => 'overtime',
+            'type' => RuleType::OVERTIME->value,
             'start_time' => $period['start'] ?? null,
             'end_time' => $period['end'] ?? null,
             'days_of_week' => $this->daysOfWeek ?: null,
@@ -452,18 +458,18 @@ class Builder
             return new BookingProposal(
                 type: $this->type ?? Type::SERVICE,
                 durationMode: $this->durationMode ?? DurationMode::TIME_SLOT,
-                start: $this->dateFrom ?? now(),
-                end: $this->dateTo ?? now(),
+                start: $this->dateFrom ?? now($this->timezone()),
+                end: $this->dateTo ?? now($this->timezone()),
                 errors: ['At least one period is required'],
             );
         }
 
-        return $this->applyPeriodToProposal(
+        $proposal = $this->applyPeriodToProposal(
             new BookingProposal(
                 type: $this->type ?? Type::SERVICE,
                 durationMode: $this->durationMode ?? DurationMode::TIME_SLOT,
-                start: $this->dateFrom ?? now(),
-                end: $this->dateTo ?? now(),
+                start: $this->dateFrom ?? now($this->timezone()),
+                end: $this->dateTo ?? now($this->timezone()),
                 resourceId: $this->resourceId,
                 customerId: $this->context['customer_id'] ?? null,
                 quantity: $this->quantity ?? 1,
@@ -473,6 +479,24 @@ class Builder
                 preferences: $this->preferences,
             )
         );
+
+        if ($proposal->isRecurring()) {
+            $proposal->occurrences = array_map(
+                fn (array $occurrence) => [
+                    'start' => $occurrence['start']->toDateTimeString(),
+                    'end' => $occurrence['end']->toDateTimeString(),
+                ],
+                $this->services['recurrence']->expand(
+                    $proposal->start,
+                    $proposal->end,
+                    $proposal->recurrence,
+                    $proposal->recurrenceInterval,
+                    $this->dateTo,
+                ),
+            );
+        }
+
+        return $proposal;
     }
 
     protected function buildHold(): HoldProposal
@@ -481,9 +505,9 @@ class Builder
             return new HoldProposal(
                 type: $this->type ?? Type::SERVICE,
                 durationMode: $this->durationMode ?? DurationMode::TIME_SLOT,
-                start: now(),
-                end: now(),
-                expiresAt: now()->addMinutes($this->holdMinutes ?? 15),
+                start: now($this->timezone()),
+                end: now($this->timezone()),
+                expiresAt: now($this->timezone())->addMinutes($this->holdMinutes ?? 15),
                 errors: ['At least one period is required'],
             );
         }
@@ -492,9 +516,9 @@ class Builder
             new HoldProposal(
                 type: $this->type ?? Type::SERVICE,
                 durationMode: $this->durationMode ?? DurationMode::TIME_SLOT,
-                start: $this->dateFrom ?? now(),
-                end: $this->dateTo ?? now(),
-                expiresAt: now()->addMinutes($this->holdMinutes ?? 15),
+                start: $this->dateFrom ?? now($this->timezone()),
+                end: $this->dateTo ?? now($this->timezone()),
+                expiresAt: now($this->timezone())->addMinutes($this->holdMinutes ?? 15),
                 resourceId: $this->resourceId,
                 customerId: $this->context['customer_id'] ?? null,
                 quantity: $this->quantity ?? 1,
@@ -547,6 +571,7 @@ class Builder
         $errors = array_merge($errors, $proposal->errors);
 
         $proposal->metadata['modified_booking_id'] = $bookingId;
+        $proposal->metadata['reschedule'] = new Reschedule($bookingId, $proposal->start, $proposal->end);
         $proposal->errors = $errors;
 
         return $proposal;
@@ -562,7 +587,9 @@ class Builder
         }
 
         $cancellable = $this->validationRules['is_cancellable'] ?? true;
-        $cancellationHours = $this->validationRules['cancellation_hours'] ?? null;
+        $cancellationHours = $this->validationRules['cancellation_hours']
+            ?? $this->config['cancellation_hours']
+            ?? null;
         $policy = null;
 
         if ($cancellable === false) {
@@ -570,7 +597,7 @@ class Builder
         }
 
         if ($cancellable && $cancellationHours && $this->dateFrom) {
-            $hoursAhead = (int) now()->diffInHours($this->dateFrom, false);
+            $hoursAhead = (int) now($this->timezone())->diffInHours($this->dateFrom, false);
 
             if ($hoursAhead < $cancellationHours) {
                 $errors[] = "Cancellation requires at least {$cancellationHours} hours notice";
@@ -591,10 +618,10 @@ class Builder
     protected function applyPeriodToProposal(mixed $proposal): mixed
     {
         $period = $this->periods[0];
-        $baseDate = $this->dateFrom ?? now();
+        $baseDate = $this->dateFrom ?? now($this->timezone());
 
-        $proposal->start = Carbon::parse($baseDate->toDateString() . ' ' . $period['start']);
-        $proposal->end = Carbon::parse($proposal->start->toDateString() . ' ' . $period['end']);
+        $proposal->start = Carbon::parse($baseDate->toDateString() . ' ' . $period['start'], $this->timezone());
+        $proposal->end = Carbon::parse($proposal->start->toDateString() . ' ' . $period['end'], $this->timezone());
 
         $errors = $this->services['validation']->validate(new \Crimson\Skedules\DataObjects\Request(
             type: $proposal->type,
@@ -606,28 +633,37 @@ class Builder
             quantity: $proposal->quantity,
         ), $this->validationRules, $this->availabilityRules);
 
+        if (($advanceDays = $this->config['advance_booking_days'] ?? null) !== null) {
+            $limit = now($this->timezone())->addDays((int) $advanceDays);
+            if ($proposal->start->gt($limit)) {
+                $errors[] = "Booking must be made within {$advanceDays} days in advance";
+            }
+        }
+
         $proposal->errors = $errors;
 
         if ($proposal instanceof BookingProposal) {
             $duration = (int) $proposal->start->diffInMinutes($proposal->end);
 
-            $available = $this->services['availability']->getAvailableSlots(
-                $proposal->start,
-                $duration,
-                $this->availabilityRules,
-                $this->existingBookings,
-                $this->buffer ?? 0,
-                $proposal->quantity,
-            );
+            if (!$this->allowsOverlaps()) {
+                $available = $this->services['availability']->getAvailableSlots(
+                    $proposal->start,
+                    $duration,
+                    $this->availabilityRules,
+                    $this->existingBookingsForChecks(),
+                    $this->buffer ?? $this->config['buffer'] ?? 0,
+                    $proposal->quantity,
+                );
 
-            $proposal->availableSlots = $available->map(fn ($slot) => [
-                'start' => $slot->start->format('H:i'),
-                'end' => $slot->end->format('H:i'),
-            ])->all();
+                $proposal->availableSlots = $available->map(fn ($slot) => [
+                    'start' => $slot->start->format('H:i'),
+                    'end' => $slot->end->format('H:i'),
+                ])->all();
 
-            $requested = new TimeSlot($proposal->start, $proposal->end);
+                $requested = new TimeSlot($proposal->start, $proposal->end);
 
-            $proposal->conflicts = $this->overlappingBookings($requested);
+                $proposal->conflicts = $this->overlappingBookings($requested);
+            }
 
             if ($this->baseAmount !== null || $this->pricePerHour) {
                 $context = $this->context;
@@ -652,10 +688,10 @@ class Builder
 
     protected function overlappingBookings(TimeSlot $slot): array
     {
-        $buffer = $this->buffer ?? 0;
+        $buffer = $this->buffer ?? $this->config['buffer'] ?? 0;
         $overlaps = [];
 
-        foreach ($this->existingBookings as $booking) {
+        foreach ($this->existingBookingsForChecks() as $booking) {
             $start = $booking['start'] instanceof Carbon
                 ? $booking['start']
                 : Carbon::parse($booking['start']);
@@ -676,5 +712,27 @@ class Builder
         }
 
         return $overlaps;
+    }
+
+    protected function timezone(): string
+    {
+        return $this->config['timezone'] ?? date_default_timezone_get();
+    }
+
+    protected function allowsOverlaps(): bool
+    {
+        return (bool) ($this->config['allow_overlaps'] ?? false);
+    }
+
+    protected function existingBookingsForChecks(): array
+    {
+        if ($this->modifiedBookingId === null) {
+            return $this->existingBookings;
+        }
+
+        return array_values(array_filter(
+            $this->existingBookings,
+            fn (array $booking) => ($booking['id'] ?? null) !== $this->modifiedBookingId,
+        ));
     }
 }

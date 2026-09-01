@@ -20,7 +20,7 @@ class SkedulesServiceProvider extends ServiceProvider
     public function register(): void
     {
         $this->app->singleton('skedules', function ($app) {
-            return new Skedules();
+            return new Skedules($app->make('config')->get('skedules', []));
         });
     }
 

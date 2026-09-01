@@ -37,10 +37,13 @@ $proposal = Skedules::for($gym)
     ->forDate('2025-01-06')
     ->addPeriod('18:00', '19:30')
     ->interval(7)
+    ->to('2025-06-30')
     ->withAvailabilityRules($gym->availabilityRules)
     ->withBasePrice(150, 'MXN')
     ->forCustomer($student->id)
     ->save();
+
+// $proposal->occurrences — the builder expanded the same series into concrete slots
 
 // Custom recurrence: every N days (uses recurrence_interval)
 $everyThreeDays = new RecurrenceService();

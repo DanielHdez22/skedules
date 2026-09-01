@@ -14,13 +14,13 @@ return [
     // Default booking duration in minutes
     'default_duration' => 60,
 
-    // Date format for display
-    'date_format' => 'Y-m-d H:i',
+    // Default buffer between bookings in minutes
+    'buffer' => 0,
 
-    // Timezone
+    // Timezone used to build dates
     'timezone' => 'UTC',
 
-    // Allow overlapping bookings
+    // Allow overlapping bookings (skips availability and conflict checks)
     'allow_overlaps' => false,
 
     // Advance booking limit (days)
